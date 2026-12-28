@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>IMO Cloud Duri – Webcam</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.45 system-ui,sans-serif;--ink:#17345d;--paper:#fff;--surface:#f3f6fa;--text:#182944;--muted:#57667a;--border:#ccd8e6}
+@media(prefers-color-scheme:dark){:root{--paper:#171d29;--surface:#101521;--text:#edf3ff;--muted:#aab8cb;--border:#3b4b62}}
+*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--text)}main{width:min(800px,100%);margin:auto;padding:18px}header{background:#17345d;color:#fff;padding:18px 20px;border-radius:14px 14px 0 0;border-bottom:4px solid #e88a24}h1{font-size:22px;margin:0 0 4px}header p{font-size:13px;margin:0;color:#e4edf9}.panel{background:var(--paper);border:1px solid var(--border);border-top:0;border-radius:0 0 14px 14px;padding:16px}.screen{aspect-ratio:4/3;background:#111b29;color:#c5d1e0;border-radius:10px;display:grid;place-items:center;overflow:hidden;text-align:center;position:relative}.screen>*{grid-area:1/1}.screen video,.screen img{width:100%;height:100%;object-fit:contain}.screen p{max-width:250px;padding:12px;font-size:14px}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;justify-content:center}button,select{font:inherit;border:1px solid var(--border);border-radius:9px;min-height:44px;padding:8px 13px;background:var(--paper);color:var(--text)}button{cursor:pointer;font-weight:650}button.primary{background:#17345d;color:#fff;border-color:#17345d}button.green{background:#087443;color:white;border-color:#087443}button:disabled{opacity:.45;cursor:default}label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}select{width:100%}#status{min-height:44px;font-size:14px;margin:10px 0;overflow-wrap:anywhere}.note{font-size:12px;color:var(--muted);margin:10px 0 0}[hidden]{display:none!important}button:focus-visible,select:focus-visible{outline:3px solid #f7a74a;outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Webcam IMO Cloud Duri</h1><p>Ambil foto dari komputer • Camera Helper V10</p></header>
+<section class="panel">
+<div class="screen"><p id="empty">Tekan Aktifkan webcam, lalu izinkan kamera pada browser.</p><video id="video" autoplay muted playsinline hidden></video><img id="preview" alt="Pratinjau hasil foto" hidden></div>
+<label for="device">Perangkat kamera</label><select id="device"><option value="">Kamera bawaan / default</option></select>
+<div class="buttons"><button id="start" class="primary" type="button">Aktifkan webcam</button><button id="capture" class="green" type="button" disabled>Ambil foto</button><button id="retake" type="button" hidden>Ambil ulang</button></div>
+<div class="buttons"><button id="use" class="green" type="button" disabled>Gunakan di IMO Cloud</button><button id="download" type="button" disabled>Unduh JPG</button><button id="close" type="button">Tutup</button></div>
+<p id="status" role="status" aria-live="polite">Memeriksa koneksi ke aplikasi…</p>
+<p class="note">Foto diproses di perangkat ini dan tidak diunggah ke hosting. Bila pengiriman langsung gagal, unduh JPG dan pilih file tersebut dari aplikasi IMO Cloud. Timestamp, GPS, serta scan/crop diterapkan di aplikasi utama sesuai menu yang dipilih.</p>
+</section>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),video=$("video"),preview=$("preview"),status=$("status");
+const params=new URLSearchParams(location.hash.slice(1)||location.search.slice(1));
+const nonce=params.get("nonce")||"",rawOrigin=params.get("origin")||"";
+let parentOrigin="";
+try{
+  const u=new URL(rawOrigin);
+  if(u.protocol==="https:"&&u.origin===rawOrigin&&(
+    u.hostname==="script.google.com"||u.hostname==="script.googleusercontent.com"||
+    /^[a-z0-9-]+-script\.googleusercontent\.com$/i.test(u.hostname)
+  )&&/^[a-f0-9]{48}$/.test(nonce))parentOrigin=u.origin;
+}catch{}
+let stream=null,photo=null,previewUrl="",request=0,connected=false,waiting=false,ackTimer=null,handshakeTimer=null;
+const linked=!!(parentOrigin&&window.opener);
+const say=message=>status.textContent=message;
+function sync(){
+  $("capture").disabled=!stream||video.readyState<2||!!photo||waiting;
+  $("use").disabled=!photo||!linked||waiting;
+  $("download").disabled=!photo||waiting;
+  $("retake").hidden=!photo;
+  $("start").disabled=waiting||!!photo;
+  $("device").disabled=waiting||!!photo;
+}
+function stop(){request++;if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}video.srcObject=null;video.hidden=true;sync();}
+function clearPhoto(){photo=null;if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl="";}preview.removeAttribute("src");preview.hidden=true;sync();}
+if(linked){
+  const hello=()=>{try{window.opener.postMessage({type:"imo-camera-ready",nonce},parentOrigin);}catch{}};
+  hello();handshakeTimer=setInterval(hello,1000);
+  setTimeout(()=>{clearInterval(handshakeTimer);handshakeTimer=null;},10000);
+  say("Aktifkan webcam untuk mengambil foto. Jika koneksi otomatis tidak tersedia, unduh hasil JPG.");
+}else say("Mode mandiri. Setelah mengambil foto, unduh JPG lalu masukkan melalui Pilih file di IMO Cloud.");
+window.addEventListener("message",e=>{
+  if(!linked||e.source!==window.opener||e.origin!==parentOrigin||!e.data||e.data.nonce!==nonce)return;
+  if(e.data.type==="imo-camera-ready-ack"){connected=true;clearInterval(handshakeTimer);handshakeTimer=null;return;}
+  if(e.data.type==="imo-camera-ack"&&waiting){
+    waiting=false;clearTimeout(ackTimer);say("Foto diterima aplikasi utama.");stop();clearPhoto();window.close();
+  }
+});
+async function listDevices(){
+  try{
+    const values=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput"&&d.deviceId);
+    const select=$("device"),chosen=select.value;select.replaceChildren(new Option("Kamera bawaan / default",""));
+    values.forEach((d,i)=>select.add(new Option(d.label||"Kamera "+(i+1),d.deviceId)));
+    if(values.some(d=>d.deviceId===chosen))select.value=chosen;
+  }catch{}
+}
+async function start(){
+  clearPhoto();stop();$("empty").hidden=false;const id=++request;
+  say("Meminta izin webcam…");
+  $("start").disabled=true;
+  try{
+    if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error("Kamera membutuhkan halaman HTTPS dan browser yang mendukung.");
+    const selected=$("device").value;
+    const videoConfig={width:{ideal:1920},height:{ideal:1080}};
+    if(selected)videoConfig.deviceId={exact:selected};
+    const active=await navigator.mediaDevices.getUserMedia({video:videoConfig,audio:false});
+    if(id!==request){active.getTracks().forEach(t=>t.stop());return;}
+    stream=active;video.srcObject=stream;video.hidden=false;$("empty").hidden=true;
+    await video.play();if(id!==request)return;
+    await listDevices();if(id!==request)return;
+    say("Webcam aktif. Arahkan kamera lalu tekan Ambil foto.");
+  }catch(e){if(id!==request)return;stop();$("empty").hidden=false;say("Webcam gagal ("+(e.name||"Error")+"): "+e.message+". Periksa izin browser, Windows, dan aplikasi lain yang memakai kamera.");}
+  finally{sync();}
+}
+$("start").onclick=start;$("device").onchange=()=>{if(stream)start();};
+video.addEventListener("loadeddata",sync);
+$("capture").onclick=async()=>{
+  if(!stream||!video.videoWidth||photo||waiting)return;
+  $("capture").disabled=true;const id=request;
+  try{
+    const canvas=document.createElement("canvas");const scale=Math.min(1,2800/Math.max(video.videoWidth,video.videoHeight));
+    canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+    canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
+    const captured=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Foto kosong.")),"image/jpeg",.94));
+    if(id!==request)return;
+    photo=captured;stop();previewUrl=URL.createObjectURL(photo);preview.src=previewUrl;preview.hidden=false;$("empty").hidden=true;
+    say(linked?"Periksa foto. Tekan Gunakan di IMO Cloud untuk kembali ke aplikasi.":"Periksa foto. Unduh JPG lalu masukkan ke aplikasi.");
+  }catch(e){say("Gagal mengambil foto: "+e.message);}
+  finally{sync();}
+};
+$("retake").onclick=start;
+$("use").onclick=()=>{
+  if(!photo||!linked||waiting)return;
+  waiting=true;sync();
+  say(connected?"Mengirim foto ke aplikasi utama…":"Mencoba mengirim foto ke aplikasi utama…");
+  try{window.opener.postMessage({type:"imo-camera",nonce,blob:photo},parentOrigin);}
+  catch(e){waiting=false;sync();say("Koneksi ke aplikasi terputus. Unduh JPG sebagai alternatif.");return;}
+  ackTimer=setTimeout(()=>{waiting=false;sync();say("Aplikasi utama belum mengonfirmasi penerimaan. Coba kembali atau Unduh JPG, lalu pilih file di aplikasi.");},5000);
+};
+$("download").onclick=()=>{
+  if(!photo)return;
+  const url=URL.createObjectURL(photo),a=document.createElement("a");
+  a.href=url;a.download="IMO_Webcam_"+new Date().toISOString().replace(/[:.]/g,"-")+".jpg";a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  say("Unduhan JPG diminta. Pilih file ini dari aplikasi utama bila diperlukan.");
+};
+$("close").onclick=()=>{stop();clearPhoto();window.close();say("Kamera sudah dihentikan. Tutup tab ini jika tidak menutup otomatis.");};
+window.addEventListener("pagehide",()=>{stop();clearPhoto();clearTimeout(ackTimer);clearInterval(handshakeTimer);});
+sync();
+</script>
+</body>
+</html>
